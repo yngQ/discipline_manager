@@ -5,6 +5,7 @@ import {
   useMotionValueEvent,
   useSpring,
   useTransform,
+  useReducedMotion,
 } from 'motion/react'
 import { useAppStore, useLiveResolve } from '../store/useAppStore'
 import { ChevronDownIcon, FlameIcon } from './icons'
@@ -21,6 +22,7 @@ export default function ResolveBar() {
   const collapsed = useAppStore((s) => s.barCollapsed)
   const toggleCollapsed = useAppStore((s) => s.toggleBarCollapsed)
   const effectsEnabled = useAppStore((s) => s.settings.effectsEnabled)
+  const reduceMotion = useReducedMotion()
 
   const spring = useSpring(value, { stiffness: 55, damping: 15 })
   useEffect(() => {
@@ -41,7 +43,7 @@ export default function ResolveBar() {
   }, [value])
 
   const glowing = value >= 70
-  const flaming = value >= 90 && effectsEnabled
+  const flaming = value >= 90 && effectsEnabled && !reduceMotion
   const dim = value < 30
 
   const flames = useMemo<FlameConf[]>(
@@ -69,7 +71,7 @@ export default function ResolveBar() {
           height,
         }}
       >
-        {effectsEnabled && !dim && (
+        {effectsEnabled && !reduceMotion && !dim && (
           <div className="absolute inset-0 overflow-hidden rounded-full">
             <div className="bar-shimmer" />
           </div>
@@ -109,7 +111,16 @@ export default function ResolveBar() {
             transition={{ duration: 0.18 }}
             className="relative"
           >
-            <div className="h-2 w-full bg-surface-2">{fill('100%', '')}</div>
+            <div
+              role="progressbar"
+              aria-label="Шкала решимости"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={value}
+              className="h-2 w-full bg-surface-2"
+            >
+              {fill('100%', '')}
+            </div>
             <button
               onClick={toggleCollapsed}
               aria-label="Развернуть шкалу решимости"
@@ -180,9 +191,16 @@ export default function ResolveBar() {
               </div>
             </div>
             <motion.div
+              role="progressbar"
+              aria-label="Шкала решимости"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={value}
               key={pulse && pulse.delta < 0 ? pulse.key : 'steady'}
               animate={
-                pulse && pulse.delta < 0 ? { x: [0, -7, 7, -4, 4, 0] } : { x: 0 }
+                !reduceMotion && pulse && pulse.delta < 0
+                  ? { x: [0, -7, 7, -4, 4, 0] }
+                  : { x: 0 }
               }
               transition={{ duration: 0.45 }}
               className="h-3.5 w-full rounded-full border border-line bg-surface-2"

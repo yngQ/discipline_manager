@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import type { Task } from '../types'
 import { useAppStore } from '../store/useAppStore'
 import { playCheck, playUncheck, vibrate } from '../lib/sound'
@@ -17,15 +17,17 @@ const SPARKS = Array.from({ length: 8 }, (_, i) => {
 export default function TaskCheckItem({ task, done }: TaskCheckItemProps) {
   const toggleTaskDone = useAppStore((s) => s.toggleTaskDone)
   const soundEnabled = useAppStore((s) => s.settings.soundEnabled)
+  const vibrationEnabled = useAppStore((s) => s.settings.vibrationEnabled)
   const effectsEnabled = useAppStore((s) => s.settings.effectsEnabled)
   const [sparkKey, setSparkKey] = useState(0)
+  const reduceMotion = useReducedMotion()
 
   const handleToggle = () => {
     toggleTaskDone(task.id)
     if (!done) {
       if (soundEnabled) playCheck()
-      vibrate(20)
-      if (effectsEnabled) setSparkKey(Date.now())
+      if (vibrationEnabled) vibrate(20)
+      if (effectsEnabled && !reduceMotion) setSparkKey(Date.now())
     } else if (soundEnabled) {
       playUncheck()
     }
@@ -33,6 +35,9 @@ export default function TaskCheckItem({ task, done }: TaskCheckItemProps) {
 
   return (
     <motion.button
+      role="checkbox"
+      aria-checked={done}
+      aria-label={`${task.title}: ${done ? 'выполнено' : 'не выполнено'}`}
       layout
       onClick={handleToggle}
       whileTap={{ scale: 0.97 }}
@@ -44,6 +49,7 @@ export default function TaskCheckItem({ task, done }: TaskCheckItemProps) {
       }`}
     >
       <span
+        aria-hidden="true"
         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xl"
         style={{ background: `${task.color}26` }}
       >

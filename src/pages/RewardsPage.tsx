@@ -29,10 +29,14 @@ function RewardForm({
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <label className="mb-1.5 block text-xs font-bold tracking-wide text-muted uppercase">
+        <label
+          htmlFor="reward-title"
+          className="mb-1.5 block text-xs font-bold tracking-wide text-muted uppercase"
+        >
           Награда
         </label>
         <input
+          id="reward-title"
           autoFocus
           value={title}
           onChange={(e) => setTitle(e.target.value)}
@@ -42,10 +46,14 @@ function RewardForm({
       </div>
 
       <div>
-        <label className="mb-1.5 block text-xs font-bold tracking-wide text-muted uppercase">
+        <label
+          htmlFor="reward-description"
+          className="mb-1.5 block text-xs font-bold tracking-wide text-muted uppercase"
+        >
           Описание (необязательно)
         </label>
         <textarea
+          id="reward-description"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           rows={2}
@@ -56,12 +64,16 @@ function RewardForm({
 
       <div>
         <div className="mb-1.5 flex items-baseline justify-between">
-          <label className="text-xs font-bold tracking-wide text-muted uppercase">
+          <label
+            htmlFor="reward-threshold"
+            className="text-xs font-bold tracking-wide text-muted uppercase"
+          >
             Порог решимости
           </label>
           <span className="font-display text-accent">{threshold}%</span>
         </div>
         <input
+          id="reward-threshold"
           type="range"
           min={50}
           max={100}
@@ -74,12 +86,16 @@ function RewardForm({
 
       <div>
         <div className="mb-1.5 flex items-baseline justify-between">
-          <label className="text-xs font-bold tracking-wide text-muted uppercase">
+          <label
+            htmlFor="reward-days"
+            className="text-xs font-bold tracking-wide text-muted uppercase"
+          >
             Дней подряд
           </label>
           <span className="font-display text-accent">{days}</span>
         </div>
         <input
+          id="reward-days"
           type="range"
           min={1}
           max={30}
@@ -96,6 +112,7 @@ function RewardForm({
       </p>
 
       <button
+        type="button"
         onClick={() =>
           valid &&
           onSubmit({
@@ -162,13 +179,15 @@ function RewardCard({
           </div>
         </div>
         <div className="flex shrink-0 gap-0.5">
-          <button
-            onClick={onEdit}
-            aria-label="Редактировать"
-            className="rounded-lg p-1.5 text-muted transition-colors hover:bg-surface-2 hover:text-ink"
-          >
-            <PencilIcon width={15} height={15} />
-          </button>
+          {reward.status === 'active' && (
+            <button
+              onClick={onEdit}
+              aria-label="Редактировать"
+              className="rounded-lg p-1.5 text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+            >
+              <PencilIcon width={15} height={15} />
+            </button>
+          )}
           <button
             onClick={onDelete}
             aria-label="Удалить"

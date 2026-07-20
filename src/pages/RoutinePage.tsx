@@ -120,6 +120,7 @@ export default function RoutinePage() {
             setEditing(null)
             setFormOpen(true)
           }}
+          aria-label="Добавить задачу"
           className="flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-sm font-bold text-bg transition-all hover:brightness-110"
         >
           <PlusIcon width={16} height={16} />

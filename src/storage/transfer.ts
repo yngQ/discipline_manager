@@ -2,6 +2,12 @@ import { format, isValid, parseISO, subYears } from 'date-fns'
 import { z } from 'zod'
 import type { AppData } from '../types'
 import { SCHEMA_VERSION } from '../types'
+import {
+  getDayKey,
+  liveResolveValue,
+  processRollover,
+} from '../engine/resolve'
+import { mergeSettings } from './persistence'
 
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024
 const MAX_ITEMS = 10_000
@@ -42,16 +48,45 @@ const scheduleSchema = z.discriminatedUnion('type', [
   }),
 ])
 
-const taskSchema = z.object({
-  id: idSchema,
-  title: z.string().min(1).max(200),
-  emoji: z.string().min(1).max(32),
-  color: z.string().regex(/^#[0-9a-f]{6}$/i),
-  schedule: scheduleSchema,
-  order: z.number().int().min(0).max(MAX_ITEMS),
-  createdDay: dateKeySchema,
-  archivedDay: nullableDateKeySchema,
-})
+const activeRangeSchema = z
+  .object({
+    from: dateKeySchema,
+    to: nullableDateKeySchema,
+  })
+  .refine((range) => range.to === null || range.to >= range.from, {
+    message: 'Конец периода активности раньше его начала',
+  })
+
+const taskSchema = z
+  .object({
+    id: idSchema,
+    title: z.string().min(1).max(200),
+    emoji: z.string().min(1).max(32),
+    color: z.string().regex(/^#[0-9a-f]{6}$/i),
+    schedule: scheduleSchema,
+    order: z.number().int().min(0).max(MAX_ITEMS),
+    createdDay: dateKeySchema,
+    archivedDay: nullableDateKeySchema,
+    activeRanges: z.array(activeRangeSchema).min(1).max(100).optional(),
+  })
+  .refine(
+    (task) => task.archivedDay === null || task.archivedDay >= task.createdDay,
+    { message: 'Дата архивации раньше даты создания', path: ['archivedDay'] },
+  )
+  .refine(
+    (task) => !task.activeRanges || task.activeRanges[0]?.from === task.createdDay,
+    { message: 'Первый период активности не совпадает с датой создания' },
+  )
+  .refine(
+    (task) => {
+      if (!task.activeRanges) return true
+      const lastRange = task.activeRanges.at(-1)
+      return task.archivedDay === null
+        ? lastRange?.to === null
+        : lastRange?.to === task.archivedDay
+    },
+    { message: 'Последний период активности не согласован с архивом' },
+  )
 
 const rewardSchema = z.object({
   id: idSchema,
@@ -72,7 +107,7 @@ const historySchema = z.record(dateKeySchema, z.number().int().min(0).max(100))
 
 const appDataSchema = z.object({
   app: z.literal('resolve'),
-  schemaVersion: z.literal(SCHEMA_VERSION),
+  schemaVersion: z.union([z.literal(1), z.literal(SCHEMA_VERSION)]),
   tasks: z
     .array(taskSchema)
     .max(MAX_ITEMS)
@@ -96,11 +131,15 @@ const appDataSchema = z.object({
     mechanics: z.object({
       fullDayGain: z.number().int().min(0).max(100),
       missPenalty: z.number().int().min(0).max(100),
+      partialThreshold: z.number().min(0.1).max(0.9).default(0.5),
+      partialGainFactor: z.number().min(0).max(1).default(0.5),
+      partialPenaltyFactor: z.number().min(0).max(1).default(0.5),
     }),
     dayEndHour: z.number().int().min(0).max(23),
     theme: z.enum(['flame', 'aurora', 'emerald']),
     effectsEnabled: z.boolean(),
     soundEnabled: z.boolean(),
+    vibrationEnabled: z.boolean().default(true),
   }),
 })
 
@@ -153,6 +192,7 @@ export function parseImport(text: string): ImportResult {
     typeof raw === 'object' &&
     raw !== null &&
     'schemaVersion' in raw &&
+    raw.schemaVersion !== 1 &&
     raw.schemaVersion !== SCHEMA_VERSION
   ) {
     return { ok: false, error: 'Файл создан несовместимой версией приложения' }
@@ -184,7 +224,45 @@ export function parseImport(text: string): ImportResult {
     }
   }
 
-  const data: AppData = parsed.data
+  const last = parsed.data.resolve.lastProcessedDate
+  const historyKeys = Object.keys(parsed.data.resolve.history)
+  if (historyKeys.some((key) => key > last)) {
+    return { ok: false, error: 'История шкалы содержит даты после последнего пересчёта' }
+  }
+  const lastHistoryValue = parsed.data.resolve.history[last]
+  if (
+    lastHistoryValue !== undefined &&
+    lastHistoryValue !== parsed.data.resolve.baseValue
+  ) {
+    return { ok: false, error: 'Значение шкалы не совпадает с историей пересчёта' }
+  }
+
+  const settings = mergeSettings(parsed.data.settings)
+  const today = getDayKey(new Date(), settings.dayEndHour)
+  if (last >= today) {
+    return { ok: false, error: 'Дата последнего пересчёта находится в будущем' }
+  }
+
+  const tasks = parsed.data.tasks.map((task) => ({
+    ...task,
+    activeRanges:
+      task.activeRanges ?? [{ from: task.createdDay, to: task.archivedDay }],
+  }))
+  const resolved = processRollover(
+    parsed.data.resolve,
+    tasks,
+    parsed.data.log,
+    settings.mechanics,
+    today,
+  )
+  const data: AppData = {
+    schemaVersion: SCHEMA_VERSION,
+    tasks,
+    log: parsed.data.log,
+    resolve: resolved,
+    rewards: parsed.data.rewards,
+    settings,
+  }
 
   const dayKeys = Object.keys(data.log).sort()
   return {
@@ -195,7 +273,13 @@ export function parseImport(text: string): ImportResult {
       daysCount: dayKeys.length,
       firstDay: dayKeys[0] ?? null,
       rewardsCount: data.rewards.length,
-      resolveValue: data.resolve.baseValue,
+      resolveValue: liveResolveValue(
+        data.resolve,
+        data.tasks,
+        data.log,
+        data.settings.mechanics,
+        today,
+      ),
     },
   }
 }

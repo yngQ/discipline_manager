@@ -9,8 +9,9 @@ import type {
   TaskSchedule,
 } from '../types'
 import { SCHEMA_VERSION } from '../types'
-import { localStorageAdapter, STORAGE_KEY } from '../storage/adapter'
+import { STORAGE_KEY, zustandStorage } from '../storage/adapter'
 import { createDefaultData } from '../storage/defaults'
+import { migratePersistedState } from '../storage/persistence'
 import {
   canChangeDayEndHour,
   getDayKey,
@@ -86,6 +87,17 @@ function refreshRewards(state: AppData, todayKey: string): Reward[] {
   return changed ? rewards : state.rewards
 }
 
+function withRefreshedRewards(
+  state: AppState,
+  patch: Partial<AppData>,
+): Partial<AppState> {
+  const next = { ...state, ...patch } as AppData
+  return {
+    ...patch,
+    rewards: refreshRewards(next, todayKeyOf(next.settings)),
+  }
+}
+
 export const useAppStore = create<AppState>()(
   persist(
     (set, get) => ({
@@ -96,36 +108,60 @@ export const useAppStore = create<AppState>()(
 
       addTask: (input) =>
         set((s) => {
+          const createdDay = todayKeyOf(s.settings)
           const task: Task = {
             id: crypto.randomUUID(),
             ...input,
             order: Math.max(0, ...s.tasks.map((t) => t.order + 1)),
-            createdDay: todayKeyOf(s.settings),
+            createdDay,
             archivedDay: null,
+            activeRanges: [{ from: createdDay, to: null }],
           }
-          return { tasks: [...s.tasks, task] }
+          return withRefreshedRewards(s, { tasks: [...s.tasks, task] })
         }),
 
       updateTask: (id, input) =>
-        set((s) => ({
-          tasks: s.tasks.map((t) => (t.id === id ? { ...t, ...input } : t)),
-        })),
+        set((s) =>
+          withRefreshedRewards(s, {
+            tasks: s.tasks.map((t) => (t.id === id ? { ...t, ...input } : t)),
+          }),
+        ),
 
       archiveTask: (id) =>
-        set((s) => ({
-          tasks: s.tasks.map((t) =>
-            t.id === id ? { ...t, archivedDay: todayKeyOf(s.settings) } : t,
-          ),
-        })),
+        set((s) => {
+          const day = todayKeyOf(s.settings)
+          return withRefreshedRewards(s, {
+            tasks: s.tasks.map((t) =>
+              t.id === id
+                ? {
+                    ...t,
+                    archivedDay: day,
+                    activeRanges: t.activeRanges.map((range, index) =>
+                      index === t.activeRanges.length - 1 && range.to === null
+                        ? { ...range, to: day }
+                        : range,
+                    ),
+                  }
+                : t,
+            ),
+          })
+        }),
 
       restoreTask: (id) =>
-        set((s) => ({
-          tasks: s.tasks.map((t) =>
-            t.id === id
-              ? { ...t, archivedDay: null, createdDay: todayKeyOf(s.settings) }
-              : t,
-          ),
-        })),
+        set((s) => {
+          const day = todayKeyOf(s.settings)
+          return withRefreshedRewards(s, {
+            tasks: s.tasks.map((t) =>
+              t.id === id
+                ? {
+                    ...t,
+                    archivedDay: null,
+                    activeRanges: [...t.activeRanges, { from: day, to: null }],
+                  }
+                : t,
+            ),
+          })
+        }),
 
       deleteTask: (id) =>
         set((s) => {
@@ -136,7 +172,10 @@ export const useAppStore = create<AppState>()(
               log[day] = rest
             }
           }
-          return { tasks: s.tasks.filter((t) => t.id !== id), log }
+          return withRefreshedRewards(s, {
+            tasks: s.tasks.filter((t) => t.id !== id),
+            log,
+          })
         }),
 
       reorderTasks: (orderedIds) =>
@@ -172,6 +211,8 @@ export const useAppStore = create<AppState>()(
 
       updateReward: (id, input) =>
         set((s) => {
+          const existing = s.rewards.find((r) => r.id === id)
+          if (!existing || existing.status !== 'active') return {}
           const rewards = s.rewards.map((r) => (r.id === id ? { ...r, ...input } : r))
           return { rewards: refreshRewards({ ...s, rewards }, todayKeyOf(s.settings)) }
         }),
@@ -182,7 +223,7 @@ export const useAppStore = create<AppState>()(
       claimReward: (id) =>
         set((s) => ({
           rewards: s.rewards.map((r) =>
-            r.id === id
+            r.id === id && r.status === 'earned'
               ? { ...r, status: 'claimed' as const, claimedAt: new Date().toISOString() }
               : r,
           ),
@@ -252,12 +293,16 @@ export const useAppStore = create<AppState>()(
         })
       },
 
-      resetAll: () => set({ ...createDefaultData() }),
+      resetAll: () => set({ ...createDefaultData(), barCollapsed: false }),
     }),
     {
       name: STORAGE_KEY,
       version: SCHEMA_VERSION,
-      storage: createJSONStorage(() => localStorageAdapter),
+      storage: createJSONStorage(() => zustandStorage),
+      migrate: (persisted) => migratePersistedState(persisted),
+      onRehydrateStorage: () => (state) => {
+        state?.runRollover()
+      },
       partialize: (s) => ({
         schemaVersion: s.schemaVersion,
         tasks: s.tasks,

@@ -11,7 +11,13 @@ import {
 import { parseImport } from '../src/storage/transfer.ts'
 import type { Task } from '../src/types/index.ts'
 
-const mech = { fullDayGain: 8, missPenalty: 15 }
+const mech = {
+  fullDayGain: 8,
+  missPenalty: 15,
+  partialThreshold: 0.5,
+  partialGainFactor: 0.5,
+  partialPenaltyFactor: 0.5,
+}
 const tasks: Task[] = [
   {
     id: 'a',
@@ -22,6 +28,7 @@ const tasks: Task[] = [
     order: 0,
     createdDay: '2026-07-10',
     archivedDay: null,
+    activeRanges: [{ from: '2026-07-10', to: null }],
   },
   {
     id: 'b',
@@ -32,6 +39,7 @@ const tasks: Task[] = [
     order: 1,
     createdDay: '2026-07-10',
     archivedDay: null,
+    activeRanges: [{ from: '2026-07-10', to: null }],
   },
 ]
 // 2026-07-12 — воскресенье (обе задачи), 13 — понедельник (только daily)
@@ -57,6 +65,21 @@ check('дельта 50%', dayDelta(0.5, mech), 2)
 check('дельта 75%', dayDelta(0.75, mech), 3)
 check('дельта 25%', dayDelta(0.25, mech), -6)
 check('дельта день без задач', dayDelta(null, mech), 0)
+check(
+  'настраиваемый частичный прирост',
+  dayDelta(0.75, { ...mech, partialGainFactor: 0.8 }),
+  5,
+)
+check(
+  'настраиваемый частичный штраф',
+  dayDelta(0.25, { ...mech, partialPenaltyFactor: 0.3 }),
+  -3,
+)
+check(
+  'настраиваемый порог переводит результат в штраф',
+  dayDelta(0.6, { ...mech, partialThreshold: 0.7 }),
+  -3,
+)
 
 const r0 = processRollover(
   { baseValue: 50, history: {}, lastProcessedDate: '2026-07-11' },
@@ -104,6 +127,7 @@ const archivedToday: Task = {
   ...tasks[0],
   id: 'archived',
   archivedDay: '2026-07-15',
+  activeRanges: [{ from: '2026-07-10', to: '2026-07-15' }],
 }
 check(
   'архивированная сегодня задача остаётся в расчёте дня',
@@ -113,6 +137,24 @@ check(
 check(
   'архивированная задача исключена со следующего дня',
   completionRatio([archivedToday], {}, '2026-07-16'),
+  null,
+)
+const restoredTask: Task = {
+  ...archivedToday,
+  archivedDay: null,
+  activeRanges: [
+    { from: '2026-07-10', to: '2026-07-15' },
+    { from: '2026-07-20', to: null },
+  ],
+}
+check(
+  'восстановление сохраняет старый активный период',
+  completionRatio([restoredTask], { '2026-07-14': { archived: true } }, '2026-07-14'),
+  1,
+)
+check(
+  'архивный промежуток не попадает в расписание',
+  completionRatio([restoredTask], {}, '2026-07-17'),
   null,
 )
 
@@ -148,6 +190,18 @@ const validBackup = {
   exportedAt: new Date().toISOString(),
 }
 check('валидный импорт принимается', parseImport(JSON.stringify(validBackup)).ok, true)
+const migratedImport = parseImport(JSON.stringify(validBackup))
+check(
+  'backup v1 получает новые настройки',
+  migratedImport.ok
+    ? {
+        schemaVersion: migratedImport.data.schemaVersion,
+        vibrationEnabled: migratedImport.data.settings.vibrationEnabled,
+        partialThreshold: migratedImport.data.settings.mechanics.partialThreshold,
+      }
+    : null,
+  { schemaVersion: 2, vibrationEnabled: true, partialThreshold: 0.5 },
+)
 check(
   'импорт с некорректной датой отклоняется',
   parseImport(
@@ -179,6 +233,31 @@ check(
     JSON.stringify({
       ...validBackup,
       log: { '2026-07-10': { unknown: true } },
+    }),
+  ).ok,
+  false,
+)
+check(
+  'импорт с несогласованной базой и историей отклоняется',
+  parseImport(
+    JSON.stringify({
+      ...validBackup,
+      resolve: { ...validBackup.resolve, baseValue: 99 },
+    }),
+  ).ok,
+  false,
+)
+check(
+  'импорт с архивацией до создания отклоняется',
+  parseImport(
+    JSON.stringify({
+      ...validBackup,
+      tasks: [
+        {
+          ...validBackup.tasks[0],
+          archivedDay: '2026-07-01',
+        },
+      ],
     }),
   ).ok,
   false,

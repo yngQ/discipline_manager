@@ -39,10 +39,14 @@ export default function TaskForm({ initial, submitLabel, onSubmit }: TaskFormPro
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <label className="mb-1.5 block text-xs font-bold tracking-wide text-muted uppercase">
+        <label
+          htmlFor="task-title"
+          className="mb-1.5 block text-xs font-bold tracking-wide text-muted uppercase"
+        >
           Название
         </label>
         <input
+          id="task-title"
           autoFocus
           value={title}
           onChange={(e) => setTitle(e.target.value)}
@@ -52,16 +56,19 @@ export default function TaskForm({ initial, submitLabel, onSubmit }: TaskFormPro
         />
       </div>
 
-      <div>
-        <label className="mb-1.5 block text-xs font-bold tracking-wide text-muted uppercase">
+      <fieldset>
+        <legend className="mb-1.5 block text-xs font-bold tracking-wide text-muted uppercase">
           Иконка
-        </label>
+        </legend>
         <div className="grid grid-cols-8 gap-1">
           {TASK_EMOJIS.map((e) => (
             <motion.button
+              type="button"
               key={e}
               whileTap={{ scale: 0.8 }}
               onClick={() => setEmoji(e)}
+              aria-label={`Иконка ${e}`}
+              aria-pressed={emoji === e}
               className={`flex aspect-square items-center justify-center rounded-lg text-lg transition-colors ${
                 emoji === e
                   ? 'border border-accent/60 bg-accent/20'
@@ -72,19 +79,21 @@ export default function TaskForm({ initial, submitLabel, onSubmit }: TaskFormPro
             </motion.button>
           ))}
         </div>
-      </div>
+      </fieldset>
 
-      <div>
-        <label className="mb-1.5 block text-xs font-bold tracking-wide text-muted uppercase">
+      <fieldset>
+        <legend className="mb-1.5 block text-xs font-bold tracking-wide text-muted uppercase">
           Цвет
-        </label>
+        </legend>
         <div className="flex gap-2">
           {TASK_COLORS.map((c) => (
             <motion.button
+              type="button"
               key={c}
               whileTap={{ scale: 0.8 }}
               onClick={() => setColor(c)}
               aria-label={`Цвет ${c}`}
+              aria-pressed={color === c}
               className="h-8 w-8 rounded-full transition-transform"
               style={{
                 background: c,
@@ -93,14 +102,21 @@ export default function TaskForm({ initial, submitLabel, onSubmit }: TaskFormPro
             />
           ))}
         </div>
-      </div>
+      </fieldset>
 
-      <div>
-        <label className="mb-1.5 block text-xs font-bold tracking-wide text-muted uppercase">
+      <fieldset>
+        <legend className="mb-1.5 block text-xs font-bold tracking-wide text-muted uppercase">
           Расписание
-        </label>
-        <div className="mb-2.5 flex gap-1.5 rounded-xl border border-line bg-surface-2 p-1">
+        </legend>
+        <div
+          role="radiogroup"
+          aria-label="Тип расписания"
+          className="mb-2.5 flex gap-1.5 rounded-xl border border-line bg-surface-2 p-1"
+        >
           <button
+            type="button"
+            role="radio"
+            aria-checked={daily}
             onClick={() => setDaily(true)}
             className={`flex-1 rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors ${
               daily ? 'bg-accent text-bg' : 'text-muted hover:text-ink'
@@ -109,6 +125,9 @@ export default function TaskForm({ initial, submitLabel, onSubmit }: TaskFormPro
             Каждый день
           </button>
           <button
+            type="button"
+            role="radio"
+            aria-checked={!daily}
             onClick={() => setDaily(false)}
             className={`flex-1 rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors ${
               !daily ? 'bg-accent text-bg' : 'text-muted hover:text-ink'
@@ -119,15 +138,20 @@ export default function TaskForm({ initial, submitLabel, onSubmit }: TaskFormPro
         </div>
         {!daily && (
           <motion.div
+            role="group"
+            aria-label="Дни недели"
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             className="flex gap-1.5 overflow-hidden"
           >
             {WEEKDAYS.map(({ day, short }) => (
               <motion.button
+                type="button"
                 key={day}
                 whileTap={{ scale: 0.85 }}
                 onClick={() => toggleDay(day)}
+                aria-pressed={days.includes(day)}
+                aria-label={WEEKDAYS.find((weekday) => weekday.day === day)?.full}
                 className={`flex-1 rounded-lg border py-2 text-xs font-bold transition-colors ${
                   days.includes(day)
                     ? 'border-accent/60 bg-accent/20 text-ink'
@@ -139,9 +163,10 @@ export default function TaskForm({ initial, submitLabel, onSubmit }: TaskFormPro
             ))}
           </motion.div>
         )}
-      </div>
+      </fieldset>
 
       <button
+        type="button"
         onClick={handleSubmit}
         disabled={!valid}
         className="mt-1 rounded-xl bg-accent py-3 text-sm font-bold text-bg transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-40"

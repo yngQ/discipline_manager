@@ -68,8 +68,12 @@ export default function TodayPage() {
             exit={{ opacity: 0, scale: 0.9, height: 0 }}
             className="relative mb-4 overflow-visible"
           >
-            <div className="rounded-2xl border border-accent/40 bg-accent/10 p-4 text-center">
-              <div className="text-3xl">🔥</div>
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-2xl border border-accent/40 bg-accent/10 p-4 text-center"
+            >
+              <div aria-hidden="true" className="text-3xl">🔥</div>
               <div className="font-display mt-1 text-lg">День закрыт!</div>
               <p className="mt-0.5 text-sm text-muted">
                 Все задачи выполнены. Решимость растёт.

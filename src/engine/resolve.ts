@@ -26,6 +26,10 @@ export function getDayKey(now: Date, dayEndHour: number): string {
   return format(subHours(now, dayEndHour), 'yyyy-MM-dd')
 }
 
+export function yesterdayKey(todayKey: string): string {
+  return format(addDays(parseISO(todayKey), -1), 'yyyy-MM-dd')
+}
+
 /**
  * Час начала дня можно менять немедленно, только если это не переводит уже
  * начатый логический день на соседнюю календарную дату.
@@ -43,10 +47,17 @@ export function weekdayOf(dateKey: string): Weekday {
 }
 
 export function isScheduledOn(task: Task, dateKey: string): boolean {
-  if (task.createdDay > dateKey) return false
-  // День архивации остаётся последним активным днём задачи: выполненная до
-  // архивации задача не должна исчезать из итогового расчёта этого дня.
-  if (task.archivedDay && task.archivedDay < dateKey) return false
+  const ranges =
+    task.activeRanges?.length > 0
+      ? task.activeRanges
+      : [{ from: task.createdDay, to: task.archivedDay }]
+  if (
+    !ranges.some(
+      (range) => range.from <= dateKey && (range.to === null || dateKey <= range.to),
+    )
+  ) {
+    return false
+  }
   if (task.schedule.type === 'daily') return true
   return task.schedule.days.includes(weekdayOf(dateKey))
 }
@@ -82,8 +93,10 @@ export function dayDelta(ratio: number | null, m: ResolveMechanics): number {
   if (ratio === null) return 0
   if (ratio >= 1) return m.fullDayGain
   if (ratio === 0) return -m.missPenalty
-  if (ratio >= 0.5) return Math.round(m.fullDayGain * ratio * 0.5)
-  return -Math.round(m.missPenalty * (1 - ratio) * 0.5)
+  if (ratio >= m.partialThreshold) {
+    return Math.round(m.fullDayGain * ratio * m.partialGainFactor)
+  }
+  return -Math.round(m.missPenalty * (1 - ratio) * m.partialPenaltyFactor)
 }
 
 /** Предварительный вклад текущего (ещё не закрытого) дня: штрафы не показываем заранее */
@@ -100,7 +113,58 @@ export function liveResolveValue(
   todayKey: string,
 ): number {
   const ratio = completionRatio(tasks, log, todayKey)
-  return clampValue(resolve.baseValue + provisionalDelta(ratio, mechanics))
+  const effectiveBase =
+    resolve.lastProcessedDate >= todayKey
+      ? (resolve.history[yesterdayKey(todayKey)] ?? resolve.baseValue)
+      : resolve.baseValue
+  return clampValue(effectiveBase + provisionalDelta(ratio, mechanics))
+}
+
+/**
+ * Восстанавливает инвариант ResolveState перед rollover:
+ * история не уходит дальше cursor, а база соответствует последнему закрытому дню.
+ */
+export function repairResolveCursor(
+  resolve: ResolveState,
+  todayKey: string,
+): ResolveState {
+  const today = parseISO(todayKey)
+  if (!isValid(today)) return resolve
+
+  const yesterday = yesterdayKey(todayKey)
+  const parsedLast = parseISO(resolve.lastProcessedDate)
+  let last = resolve.lastProcessedDate
+  let base = clampValue(resolve.baseValue)
+
+  if (!isValid(parsedLast)) {
+    last = format(addDays(today, -2), 'yyyy-MM-dd')
+  } else if (last >= todayKey) {
+    if (resolve.history[yesterday] !== undefined) {
+      last = yesterday
+      base = clampValue(resolve.history[yesterday])
+    } else {
+      last = format(addDays(today, -2), 'yyyy-MM-dd')
+    }
+  } else if (resolve.history[last] !== undefined) {
+    base = clampValue(resolve.history[last])
+  }
+
+  if (differenceInCalendarDays(today, parseISO(last)) > MAX_ROLLOVER_DAYS) {
+    last = format(addDays(today, -MAX_ROLLOVER_DAYS), 'yyyy-MM-dd')
+  }
+
+  const history = Object.fromEntries(
+    Object.entries(resolve.history).filter(([key]) => key <= last),
+  )
+  const historyChanged = Object.keys(history).length !== Object.keys(resolve.history).length
+  if (
+    last === resolve.lastProcessedDate &&
+    base === resolve.baseValue &&
+    !historyChanged
+  ) {
+    return resolve
+  }
+  return { baseValue: base, history, lastProcessedDate: last }
 }
 
 /**
@@ -114,23 +178,10 @@ export function processRollover(
   mechanics: ResolveMechanics,
   todayKey: string,
 ): ResolveState {
-  let base = resolve.baseValue
-  let last = resolve.lastProcessedDate
-  const history = { ...resolve.history }
-
-  const today = parseISO(todayKey)
-  const parsedLast = parseISO(last)
-  if (!isValid(today)) return resolve
-
-  // Защита от повреждённого localStorage: не даём некорректной или слишком
-  // старой дате запустить бесконечный/очень долгий цикл. При повреждённой
-  // или будущей дате начинаем со дня перед вчерашним, чтобы вчерашний день
-  // всё равно получил итог и запись в истории.
-  if (!isValid(parsedLast) || last >= todayKey) {
-    last = format(addDays(today, -2), 'yyyy-MM-dd')
-  } else if (differenceInCalendarDays(today, parsedLast) > MAX_ROLLOVER_DAYS) {
-    last = format(addDays(today, -MAX_ROLLOVER_DAYS), 'yyyy-MM-dd')
-  }
+  const repaired = repairResolveCursor(resolve, todayKey)
+  let base = repaired.baseValue
+  let last = repaired.lastProcessedDate
+  const history = { ...repaired.history }
 
   let cursor = addDays(parseISO(last), 1)
   let key = format(cursor, 'yyyy-MM-dd')
@@ -144,7 +195,7 @@ export function processRollover(
     processed += 1
   }
 
-  if (last === resolve.lastProcessedDate) return resolve
+  if (last === repaired.lastProcessedDate) return repaired
   return { baseValue: base, history, lastProcessedDate: last }
 }
 

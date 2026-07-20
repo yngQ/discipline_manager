@@ -18,7 +18,10 @@ const ITEMS = [
 
 export default function NavBar() {
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-40 pb-[env(safe-area-inset-bottom)]">
+    <nav
+      aria-label="Основная навигация"
+      className="fixed inset-x-0 bottom-0 z-40 pb-[env(safe-area-inset-bottom)]"
+    >
       <div className="mx-auto mb-3 flex w-fit items-center gap-1 rounded-2xl border border-line bg-surface/90 p-1.5 shadow-2xl shadow-black/50 backdrop-blur-xl">
         {ITEMS.map(({ to, label, icon: Icon }) => (
           <NavLink key={to} to={to} end={to === '/'}>

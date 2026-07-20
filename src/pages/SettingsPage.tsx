@@ -4,13 +4,14 @@ import { format, parseISO } from 'date-fns'
 import { ru } from 'date-fns/locale'
 import type { ThemeId } from '../types'
 import { useAppStore } from '../store/useAppStore'
-import { canChangeDayEndHour } from '../engine/resolve'
+import { canChangeDayEndHour, dayDelta } from '../engine/resolve'
 import { downloadExport, MAX_IMPORT_BYTES, parseImport } from '../storage/transfer'
 import type { ImportResult } from '../storage/transfer'
 import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
 import Switch from '../components/Switch'
 import { DownloadIcon, UploadIcon, TrashIcon } from '../components/icons'
+import { APP_VERSION } from '../version'
 
 const THEMES: { id: ThemeId; label: string; color: string }[] = [
   { id: 'flame', label: 'Пламя', color: '#ff7a1a' },
@@ -71,7 +72,14 @@ export default function SettingsPage() {
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const [resetOpen, setResetOpen] = useState(false)
 
-  const { mechanics, dayEndHour, theme, effectsEnabled, soundEnabled } = settings
+  const {
+    mechanics,
+    dayEndHour,
+    theme,
+    effectsEnabled,
+    soundEnabled,
+    vibrationEnabled,
+  } = settings
   const now = new Date()
   const hasUnavailableHours = [0, 1, 2, 3, 4, 5, 6].some(
     (hour) => !canChangeDayEndHour(now, dayEndHour, hour),
@@ -103,6 +111,7 @@ export default function SettingsPage() {
             <span className="font-display text-accent">+{mechanics.fullDayGain}</span>
           </div>
           <input
+            aria-label="Прирост за идеальный день"
             type="range"
             min={1}
             max={20}
@@ -125,6 +134,7 @@ export default function SettingsPage() {
             <span className="font-display text-red-400">−{mechanics.missPenalty}</span>
           </div>
           <input
+            aria-label="Штраф за пропущенный день"
             type="range"
             min={0}
             max={30}
@@ -141,6 +151,103 @@ export default function SettingsPage() {
           </p>
         </div>
 
+        <details className="rounded-xl border border-line bg-surface-2/60 p-3">
+          <summary className="cursor-pointer text-sm font-semibold">
+            Расширенная механика
+          </summary>
+          <div className="mt-4 flex flex-col gap-4">
+            <div>
+              <div className="mb-1.5 flex items-baseline justify-between">
+                <label htmlFor="partial-threshold" className="text-sm font-semibold">
+                  Порог положительного результата
+                </label>
+                <span className="font-display text-accent">
+                  {Math.round(mechanics.partialThreshold * 100)}%
+                </span>
+              </div>
+              <input
+                id="partial-threshold"
+                type="range"
+                min={0.1}
+                max={0.9}
+                step={0.05}
+                value={mechanics.partialThreshold}
+                onChange={(e) =>
+                  updateSettings({
+                    mechanics: {
+                      ...mechanics,
+                      partialThreshold: Number(e.target.value),
+                    },
+                  })
+                }
+                className="w-full accent-(--c-accent)"
+              />
+            </div>
+            <div>
+              <div className="mb-1.5 flex items-baseline justify-between">
+                <label htmlFor="partial-gain" className="text-sm font-semibold">
+                  Сила частичного прироста
+                </label>
+                <span className="font-display text-accent">
+                  {Math.round(mechanics.partialGainFactor * 100)}%
+                </span>
+              </div>
+              <input
+                id="partial-gain"
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={mechanics.partialGainFactor}
+                onChange={(e) =>
+                  updateSettings({
+                    mechanics: {
+                      ...mechanics,
+                      partialGainFactor: Number(e.target.value),
+                    },
+                  })
+                }
+                className="w-full accent-(--c-accent)"
+              />
+            </div>
+            <div>
+              <div className="mb-1.5 flex items-baseline justify-between">
+                <label htmlFor="partial-penalty" className="text-sm font-semibold">
+                  Сила частичного штрафа
+                </label>
+                <span className="font-display text-red-400">
+                  {Math.round(mechanics.partialPenaltyFactor * 100)}%
+                </span>
+              </div>
+              <input
+                id="partial-penalty"
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={mechanics.partialPenaltyFactor}
+                onChange={(e) =>
+                  updateSettings({
+                    mechanics: {
+                      ...mechanics,
+                      partialPenaltyFactor: Number(e.target.value),
+                    },
+                  })
+                }
+                className="w-full accent-(--c-accent)"
+              />
+            </div>
+            <p className="rounded-lg bg-bg/60 px-3 py-2 text-xs text-muted">
+              Пример: при выполнении 75% задач изменение шкалы составит{' '}
+              <b className="text-ink">
+                {dayDelta(0.75, mechanics) > 0 ? '+' : ''}
+                {dayDelta(0.75, mechanics)}
+              </b>
+              .
+            </p>
+          </div>
+        </details>
+
         <Row
           label="Начало нового дня"
           hint={
@@ -150,6 +257,7 @@ export default function SettingsPage() {
           }
         >
           <select
+            aria-label="Начало нового дня"
             value={dayEndHour}
             onChange={(e) => updateSettings({ dayEndHour: Number(e.target.value) })}
             className="rounded-xl border border-line bg-surface-2 px-3 py-2 text-sm font-semibold outline-none focus:border-accent"
@@ -202,6 +310,13 @@ export default function SettingsPage() {
             label="Звуки"
           />
         </Row>
+        <Row label="Вибрация" hint="Тактильный отклик при выполнении задачи.">
+          <Switch
+            checked={vibrationEnabled}
+            onChange={(v) => updateSettings({ vibrationEnabled: v })}
+            label="Вибрация"
+          />
+        </Row>
       </Section>
 
       <Section title="Данные и синхронизация">
@@ -225,6 +340,7 @@ export default function SettingsPage() {
             Импорт
           </button>
           <input
+            aria-label="Выбрать JSON-файл для импорта"
             ref={fileInputRef}
             type="file"
             accept="application/json,.json"
@@ -245,7 +361,7 @@ export default function SettingsPage() {
       </Section>
 
       <p className="pb-2 text-center text-xs text-muted">
-        Решимость · локальное приложение для контроля дисциплины
+        Решимость v{APP_VERSION} · локальное приложение для контроля дисциплины
       </p>
 
       <Modal

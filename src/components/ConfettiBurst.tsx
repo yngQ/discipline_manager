@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { motion } from 'motion/react'
+import { motion, useReducedMotion } from 'motion/react'
 
 const COLORS = ['#ff7a1a', '#ffc53d', '#10b981', '#22d3ee', '#8b5cf6', '#ec4899']
 
@@ -17,6 +17,7 @@ interface Particle {
  * смените key у компонента.
  */
 export default function ConfettiBurst({ count = 26 }: { count?: number }) {
+  const reduceMotion = useReducedMotion()
   const particles = useMemo<Particle[]>(
     () =>
       Array.from({ length: count }, () => {
@@ -33,6 +34,8 @@ export default function ConfettiBurst({ count = 26 }: { count?: number }) {
       }),
     [count],
   )
+
+  if (reduceMotion) return null
 
   return (
     <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-visible">

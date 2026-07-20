@@ -3,6 +3,12 @@ export type Weekday = 1 | 2 | 3 | 4 | 5 | 6 | 7
 
 export type TaskSchedule = { type: 'daily' } | { type: 'weekly'; days: Weekday[] }
 
+export interface TaskActiveRange {
+  from: string
+  /** Последний активный день включительно; null — диапазон открыт */
+  to: string | null
+}
+
 export interface Task {
   id: string
   title: string
@@ -14,6 +20,8 @@ export interface Task {
   createdDay: string
   /** Ключ дня, с которого задача выведена из расписания (архив) */
   archivedDay: string | null
+  /** История периодов активности, чтобы archive/restore не менял прошлые дни */
+  activeRanges: TaskActiveRange[]
 }
 
 /** taskId -> выполнена ли задача */
@@ -55,6 +63,12 @@ export interface ResolveMechanics {
   fullDayGain: number
   /** Штраф за полностью пропущенный день */
   missPenalty: number
+  /** Доля выполненных задач, начиная с которой частичный день даёт прирост */
+  partialThreshold: number
+  /** Множитель прироста за частично выполненный день */
+  partialGainFactor: number
+  /** Множитель штрафа за слабо выполненный день */
+  partialPenaltyFactor: number
 }
 
 export type ThemeId = 'flame' | 'aurora' | 'emerald'
@@ -66,9 +80,10 @@ export interface Settings {
   theme: ThemeId
   effectsEnabled: boolean
   soundEnabled: boolean
+  vibrationEnabled: boolean
 }
 
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2
 
 export interface AppData {
   schemaVersion: typeof SCHEMA_VERSION
