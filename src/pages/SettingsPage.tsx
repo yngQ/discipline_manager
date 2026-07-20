@@ -4,7 +4,8 @@ import { format, parseISO } from 'date-fns'
 import { ru } from 'date-fns/locale'
 import type { ThemeId } from '../types'
 import { useAppStore } from '../store/useAppStore'
-import { downloadExport, parseImport } from '../storage/transfer'
+import { canChangeDayEndHour } from '../engine/resolve'
+import { downloadExport, MAX_IMPORT_BYTES, parseImport } from '../storage/transfer'
 import type { ImportResult } from '../storage/transfer'
 import Modal from '../components/Modal'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -71,11 +72,24 @@ export default function SettingsPage() {
   const [resetOpen, setResetOpen] = useState(false)
 
   const { mechanics, dayEndHour, theme, effectsEnabled, soundEnabled } = settings
+  const now = new Date()
+  const hasUnavailableHours = [0, 1, 2, 3, 4, 5, 6].some(
+    (hour) => !canChangeDayEndHour(now, dayEndHour, hour),
+  )
 
   const handleFile = async (file: File) => {
-    const text = await file.text()
-    setImportResult(parseImport(text))
-    if (fileInputRef.current) fileInputRef.current.value = ''
+    try {
+      if (file.size > MAX_IMPORT_BYTES) {
+        setImportResult({ ok: false, error: 'Файл слишком большой (максимум 5 МБ)' })
+        return
+      }
+      const text = await file.text()
+      setImportResult(parseImport(text))
+    } catch {
+      setImportResult({ ok: false, error: 'Не удалось прочитать выбранный файл' })
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
   }
 
   return (
@@ -129,7 +143,11 @@ export default function SettingsPage() {
 
         <Row
           label="Начало нового дня"
-          hint="Полезно совам: до этого часа отметки идут в предыдущий день."
+          hint={
+            hasUnavailableHours
+              ? 'Варианты, которые сдвинули бы уже начатый день, временно недоступны. Попробуйте после 06:00.'
+              : 'Полезно совам: до этого часа отметки идут в предыдущий день.'
+          }
         >
           <select
             value={dayEndHour}
@@ -137,7 +155,11 @@ export default function SettingsPage() {
             className="rounded-xl border border-line bg-surface-2 px-3 py-2 text-sm font-semibold outline-none focus:border-accent"
           >
             {[0, 1, 2, 3, 4, 5, 6].map((h) => (
-              <option key={h} value={h}>
+              <option
+                key={h}
+                value={h}
+                disabled={!canChangeDayEndHour(now, dayEndHour, h)}
+              >
                 {h === 0 ? 'В полночь' : `В ${h}:00`}
               </option>
             ))}

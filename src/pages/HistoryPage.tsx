@@ -99,11 +99,11 @@ function ResolveChart() {
 
   const points = useMemo(() => {
     const days = 30
-    const result: { key: string; value: number }[] = []
+    const result: { key: string; value: number | null }[] = []
     for (let i = days - 1; i >= 0; i--) {
       const key = format(addDays(parseISO(todayKey), -i), 'yyyy-MM-dd')
       const value = key === todayKey ? live : resolve.history[key]
-      if (value !== undefined) result.push({ key, value })
+      result.push({ key, value: value ?? null })
     }
     return result
   }, [resolve.history, live, todayKey])
@@ -112,7 +112,11 @@ function ResolveChart() {
   const H = 160
   const PAD = 8
 
-  if (points.length < 2) {
+  const availablePoints = points.filter(
+    (point): point is { key: string; value: number } => point.value !== null,
+  )
+
+  if (availablePoints.length < 2) {
     return (
       <div className="rounded-2xl border border-line bg-surface p-4">
         <h2 className="mb-1 text-sm font-bold tracking-wide text-muted uppercase">
@@ -127,12 +131,18 @@ function ResolveChart() {
 
   const x = (i: number) => PAD + (i / (points.length - 1)) * (W - PAD * 2)
   const y = (v: number) => H - PAD - (v / 100) * (H - PAD * 2)
-  const linePath = points
-    .map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`)
-    .join(' ')
-  const areaPath = `${linePath} L${x(points.length - 1).toFixed(1)},${H - PAD} L${PAD},${
-    H - PAD
-  } Z`
+  const segments: { index: number; value: number }[][] = []
+  for (const [index, point] of points.entries()) {
+    if (point.value === null) continue
+    const previous = segments.at(-1)
+    if (!previous || previous.at(-1)!.index !== index - 1) {
+      segments.push([])
+    }
+    segments.at(-1)!.push({ index, value: point.value })
+  }
+  const drawableSegments = segments.filter((segment) => segment.length >= 2)
+  const lastPoint = availablePoints.at(-1)!
+  const lastIndex = points.findIndex((point) => point.key === lastPoint.key)
 
   return (
     <div className="rounded-2xl border border-line bg-surface p-4">
@@ -162,26 +172,45 @@ function ResolveChart() {
             strokeDasharray="4 6"
           />
         ))}
-        <motion.path
-          d={areaPath}
-          fill="url(#chart-fill)"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.8, delay: 0.4 }}
-        />
-        <motion.path
-          d={linePath}
-          fill="none"
-          stroke="url(#chart-stroke)"
-          strokeWidth="3"
-          strokeLinecap="round"
-          initial={{ pathLength: 0 }}
-          animate={{ pathLength: 1 }}
-          transition={{ duration: 1, ease: 'easeOut' }}
-        />
+        {drawableSegments.map((segment, segmentIndex) => {
+          const linePath = segment
+            .map(
+              (point, pointIndex) =>
+                `${pointIndex === 0 ? 'M' : 'L'}${x(point.index).toFixed(1)},${y(
+                  point.value,
+                ).toFixed(1)}`,
+            )
+            .join(' ')
+          const first = segment[0]
+          const last = segment[segment.length - 1]
+          const areaPath = `${linePath} L${x(last.index).toFixed(1)},${H - PAD} L${x(
+            first.index,
+          ).toFixed(1)},${H - PAD} Z`
+          return (
+            <g key={segmentIndex}>
+              <motion.path
+                d={areaPath}
+                fill="url(#chart-fill)"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.8, delay: 0.25 }}
+              />
+              <motion.path
+                d={linePath}
+                fill="none"
+                stroke="url(#chart-stroke)"
+                strokeWidth="3"
+                strokeLinecap="round"
+                initial={{ pathLength: 0 }}
+                animate={{ pathLength: 1 }}
+                transition={{ duration: 1, ease: 'easeOut' }}
+              />
+            </g>
+          )
+        })}
         <motion.circle
-          cx={x(points.length - 1)}
-          cy={y(points[points.length - 1].value)}
+          cx={x(lastIndex)}
+          cy={y(lastPoint.value)}
           r="5"
           fill="var(--c-accent-2)"
           initial={{ scale: 0 }}

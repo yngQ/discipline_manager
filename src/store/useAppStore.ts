@@ -12,6 +12,7 @@ import { SCHEMA_VERSION } from '../types'
 import { localStorageAdapter, STORAGE_KEY } from '../storage/adapter'
 import { createDefaultData } from '../storage/defaults'
 import {
+  canChangeDayEndHour,
   getDayKey,
   liveResolveValue,
   processRollover,
@@ -188,7 +189,30 @@ export const useAppStore = create<AppState>()(
         })),
 
       updateSettings: (patch) =>
-        set((s) => ({ settings: { ...s.settings, ...patch } })),
+        set((s) => {
+          if (
+            patch.dayEndHour !== undefined &&
+            !canChangeDayEndHour(new Date(), s.settings.dayEndHour, patch.dayEndHour)
+          ) {
+            return {}
+          }
+
+          const settings = { ...s.settings, ...patch }
+          const day = todayKeyOf(settings)
+          const resolve = processRollover(
+            s.resolve,
+            s.tasks,
+            s.log,
+            settings.mechanics,
+            day,
+          )
+          const next: AppData = { ...s, settings, resolve }
+          return {
+            settings,
+            resolve,
+            rewards: refreshRewards(next, day),
+          }
+        }),
 
       runRollover: () => {
         const s = get()
@@ -208,15 +232,25 @@ export const useAppStore = create<AppState>()(
         }
       },
 
-      importData: (data) =>
+      importData: (data) => {
+        const day = getDayKey(new Date(), data.settings.dayEndHour)
+        const resolve = processRollover(
+          data.resolve,
+          data.tasks,
+          data.log,
+          data.settings.mechanics,
+          day,
+        )
+        const next: AppData = { ...data, resolve }
         set({
           schemaVersion: SCHEMA_VERSION,
           tasks: data.tasks,
           log: data.log,
-          resolve: data.resolve,
-          rewards: data.rewards,
+          resolve,
+          rewards: refreshRewards(next, day),
           settings: data.settings,
-        }),
+        })
+      },
 
       resetAll: () => set({ ...createDefaultData() }),
     }),

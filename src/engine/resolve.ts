@@ -1,4 +1,12 @@
-import { addDays, format, getISODay, parseISO, subHours } from 'date-fns'
+import {
+  addDays,
+  differenceInCalendarDays,
+  format,
+  getISODay,
+  isValid,
+  parseISO,
+  subHours,
+} from 'date-fns'
 import type {
   CompletionLog,
   ResolveMechanics,
@@ -8,6 +16,7 @@ import type {
 } from '../types'
 
 export const clampValue = (v: number) => Math.min(100, Math.max(0, Math.round(v)))
+export const MAX_ROLLOVER_DAYS = 3_700
 
 /**
  * Ключ «логического дня» с учётом настройки конца дня:
@@ -17,13 +26,27 @@ export function getDayKey(now: Date, dayEndHour: number): string {
   return format(subHours(now, dayEndHour), 'yyyy-MM-dd')
 }
 
+/**
+ * Час начала дня можно менять немедленно, только если это не переводит уже
+ * начатый логический день на соседнюю календарную дату.
+ */
+export function canChangeDayEndHour(
+  now: Date,
+  currentHour: number,
+  nextHour: number,
+): boolean {
+  return getDayKey(now, currentHour) === getDayKey(now, nextHour)
+}
+
 export function weekdayOf(dateKey: string): Weekday {
   return getISODay(parseISO(dateKey)) as Weekday
 }
 
 export function isScheduledOn(task: Task, dateKey: string): boolean {
   if (task.createdDay > dateKey) return false
-  if (task.archivedDay && task.archivedDay <= dateKey) return false
+  // День архивации остаётся последним активным днём задачи: выполненная до
+  // архивации задача не должна исчезать из итогового расчёта этого дня.
+  if (task.archivedDay && task.archivedDay < dateKey) return false
   if (task.schedule.type === 'daily') return true
   return task.schedule.days.includes(weekdayOf(dateKey))
 }
@@ -95,14 +118,30 @@ export function processRollover(
   let last = resolve.lastProcessedDate
   const history = { ...resolve.history }
 
+  const today = parseISO(todayKey)
+  const parsedLast = parseISO(last)
+  if (!isValid(today)) return resolve
+
+  // Защита от повреждённого localStorage: не даём некорректной или слишком
+  // старой дате запустить бесконечный/очень долгий цикл. При повреждённой
+  // или будущей дате начинаем со дня перед вчерашним, чтобы вчерашний день
+  // всё равно получил итог и запись в истории.
+  if (!isValid(parsedLast) || last >= todayKey) {
+    last = format(addDays(today, -2), 'yyyy-MM-dd')
+  } else if (differenceInCalendarDays(today, parsedLast) > MAX_ROLLOVER_DAYS) {
+    last = format(addDays(today, -MAX_ROLLOVER_DAYS), 'yyyy-MM-dd')
+  }
+
   let cursor = addDays(parseISO(last), 1)
   let key = format(cursor, 'yyyy-MM-dd')
-  while (key < todayKey) {
+  let processed = 0
+  while (key < todayKey && processed < MAX_ROLLOVER_DAYS) {
     base = clampValue(base + dayDelta(completionRatio(tasks, log, key), mechanics))
     history[key] = base
     last = key
     cursor = addDays(cursor, 1)
     key = format(cursor, 'yyyy-MM-dd')
+    processed += 1
   }
 
   if (last === resolve.lastProcessedDate) return resolve

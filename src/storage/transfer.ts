@@ -1,7 +1,108 @@
-import { format } from 'date-fns'
+import { format, isValid, parseISO, subYears } from 'date-fns'
+import { z } from 'zod'
 import type { AppData } from '../types'
 import { SCHEMA_VERSION } from '../types'
-import { DEFAULT_SETTINGS } from './defaults'
+
+export const MAX_IMPORT_BYTES = 5 * 1024 * 1024
+const MAX_ITEMS = 10_000
+
+const dateKeySchema = z.string().refine(
+  (value) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+    const parsed = parseISO(value)
+    return isValid(parsed) && format(parsed, 'yyyy-MM-dd') === value
+  },
+  { message: 'Некорректная дата' },
+)
+
+const nullableDateKeySchema = dateKeySchema.nullable()
+const isoDateTimeSchema = z.iso.datetime()
+const idSchema = z.string().min(1).max(100)
+const weekdaySchema = z.union([
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+  z.literal(5),
+  z.literal(6),
+  z.literal(7),
+])
+
+const scheduleSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('daily') }),
+  z.object({
+    type: z.literal('weekly'),
+    days: z
+      .array(weekdaySchema)
+      .min(1)
+      .max(7)
+      .refine((days) => new Set(days).size === days.length, {
+        message: 'Дни недели не должны повторяться',
+      }),
+  }),
+])
+
+const taskSchema = z.object({
+  id: idSchema,
+  title: z.string().min(1).max(200),
+  emoji: z.string().min(1).max(32),
+  color: z.string().regex(/^#[0-9a-f]{6}$/i),
+  schedule: scheduleSchema,
+  order: z.number().int().min(0).max(MAX_ITEMS),
+  createdDay: dateKeySchema,
+  archivedDay: nullableDateKeySchema,
+})
+
+const rewardSchema = z.object({
+  id: idSchema,
+  title: z.string().min(1).max(200),
+  description: z.string().max(2_000),
+  condition: z.object({
+    threshold: z.number().int().min(0).max(100),
+    days: z.number().int().min(1).max(365),
+  }),
+  status: z.enum(['active', 'earned', 'claimed']),
+  earnedAt: isoDateTimeSchema.nullable(),
+  claimedAt: isoDateTimeSchema.nullable(),
+  createdAt: isoDateTimeSchema,
+})
+
+const dayLogSchema = z.record(idSchema, z.boolean())
+const historySchema = z.record(dateKeySchema, z.number().int().min(0).max(100))
+
+const appDataSchema = z.object({
+  app: z.literal('resolve'),
+  schemaVersion: z.literal(SCHEMA_VERSION),
+  tasks: z
+    .array(taskSchema)
+    .max(MAX_ITEMS)
+    .refine((tasks) => new Set(tasks.map((task) => task.id)).size === tasks.length, {
+      message: 'Идентификаторы задач не должны повторяться',
+    }),
+  log: z.record(dateKeySchema, dayLogSchema),
+  resolve: z.object({
+    baseValue: z.number().int().min(0).max(100),
+    history: historySchema,
+    lastProcessedDate: dateKeySchema,
+  }),
+  rewards: z
+    .array(rewardSchema)
+    .max(MAX_ITEMS)
+    .refine(
+      (rewards) => new Set(rewards.map((reward) => reward.id)).size === rewards.length,
+      { message: 'Идентификаторы наград не должны повторяться' },
+    ),
+  settings: z.object({
+    mechanics: z.object({
+      fullDayGain: z.number().int().min(0).max(100),
+      missPenalty: z.number().int().min(0).max(100),
+    }),
+    dayEndHour: z.number().int().min(0).max(23),
+    theme: z.enum(['flame', 'aurora', 'emerald']),
+    effectsEnabled: z.boolean(),
+    soundEnabled: z.boolean(),
+  }),
+})
 
 /** Формат файла экспорта: AppData + метаданные */
 interface ExportFile extends AppData {
@@ -37,54 +138,53 @@ export type ImportResult =
   | { ok: false; error: string }
 
 export function parseImport(text: string): ImportResult {
+  if (new Blob([text]).size > MAX_IMPORT_BYTES) {
+    return { ok: false, error: 'Файл слишком большой (максимум 5 МБ)' }
+  }
+
   let raw: unknown
   try {
     raw = JSON.parse(text)
   } catch {
     return { ok: false, error: 'Файл не является корректным JSON' }
   }
-  if (typeof raw !== 'object' || raw === null) {
-    return { ok: false, error: 'Неверная структура файла' }
-  }
-  const obj = raw as Record<string, unknown>
-  if (obj.schemaVersion !== SCHEMA_VERSION) {
+
+  if (
+    typeof raw === 'object' &&
+    raw !== null &&
+    'schemaVersion' in raw &&
+    raw.schemaVersion !== SCHEMA_VERSION
+  ) {
     return { ok: false, error: 'Файл создан несовместимой версией приложения' }
   }
-  if (!Array.isArray(obj.tasks) || !Array.isArray(obj.rewards)) {
-    return { ok: false, error: 'В файле нет данных о задачах' }
-  }
-  if (typeof obj.log !== 'object' || obj.log === null) {
-    return { ok: false, error: 'В файле нет истории отметок' }
-  }
-  const resolve = obj.resolve as Record<string, unknown> | null
-  if (
-    typeof resolve !== 'object' ||
-    resolve === null ||
-    typeof resolve.baseValue !== 'number' ||
-    typeof resolve.lastProcessedDate !== 'string'
-  ) {
-    return { ok: false, error: 'В файле нет данных шкалы решимости' }
+
+  const parsed = appDataSchema.safeParse(raw)
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]
+    const field = issue?.path.length ? ` (${issue.path.join('.')})` : ''
+    return { ok: false, error: `Неверная структура файла${field}` }
   }
 
-  const data: AppData = {
-    schemaVersion: SCHEMA_VERSION,
-    tasks: obj.tasks as AppData['tasks'],
-    log: obj.log as AppData['log'],
-    resolve: {
-      baseValue: resolve.baseValue as number,
-      history: (resolve.history ?? {}) as Record<string, number>,
-      lastProcessedDate: resolve.lastProcessedDate as string,
-    },
-    rewards: obj.rewards as AppData['rewards'],
-    settings: {
-      ...DEFAULT_SETTINGS,
-      ...((obj.settings ?? {}) as Partial<AppData['settings']>),
-      mechanics: {
-        ...DEFAULT_SETTINGS.mechanics,
-        ...(((obj.settings as Record<string, unknown> | undefined)?.mechanics ?? {}) as object),
-      },
-    },
+  const oldestAllowed = format(subYears(new Date(), 10), 'yyyy-MM-dd')
+  if (parsed.data.resolve.lastProcessedDate < oldestAllowed) {
+    return {
+      ok: false,
+      error: 'Дата последнего пересчёта слишком старая — импорт отменён',
+    }
   }
+
+  const taskIds = new Set(parsed.data.tasks.map((task) => task.id))
+  const logEntries = Object.entries(parsed.data.log)
+  if (logEntries.length > MAX_ITEMS) {
+    return { ok: false, error: 'В файле слишком много дней истории' }
+  }
+  for (const [, dayLog] of logEntries) {
+    if (Object.keys(dayLog).some((taskId) => !taskIds.has(taskId))) {
+      return { ok: false, error: 'История содержит неизвестные задачи' }
+    }
+  }
+
+  const data: AppData = parsed.data
 
   const dayKeys = Object.keys(data.log).sort()
   return {
