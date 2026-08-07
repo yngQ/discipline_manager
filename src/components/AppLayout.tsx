@@ -30,7 +30,7 @@ export default function AppLayout() {
   }, [runRollover])
 
   return (
-    <div className="min-h-dvh pb-32">
+    <div className="min-h-dvh pb-[calc(9rem+env(safe-area-inset-bottom))]">
       <a
         href="#main-content"
         className="sr-only fixed top-2 left-2 z-[60] rounded-lg bg-accent px-3 py-2 font-bold text-bg focus:not-sr-only"
@@ -38,7 +38,11 @@ export default function AppLayout() {
         Перейти к содержимому
       </a>
       <ResolveBar />
-      <main id="main-content" tabIndex={-1} className="mx-auto max-w-2xl px-4 pt-6">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto max-w-2xl scroll-pb-[calc(9rem+env(safe-area-inset-bottom))] px-4 pt-6"
+      >
         <motion.div
           key={location.pathname}
           initial={reduceMotion ? false : { opacity: 0, y: 16 }}
