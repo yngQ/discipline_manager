@@ -313,7 +313,7 @@ export default function HistoryPage() {
       <h1 className="font-display text-2xl">История</h1>
 
       <div className="flex gap-2.5">
-        <StatCard icon="🔥" value={String(streak)} label="дней без пропусков" />
+        <StatCard icon="🔥" value={String(streak)} label="streak дней 100% выполнения" />
         <StatCard icon="⚡" value={`${live}%`} label="решимость сейчас" />
         <StatCard icon="✅" value={String(totalDone)} label="задач выполнено" />
       </div>
